@@ -1,0 +1,19 @@
+# Secrets - never commit these
+.streamlit/secrets.toml
+.env
+*.key
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# OS / editor
+.DS_Store
+.vscode/
+.idea/
+
+# personal money backups - never upload
+money-backup*.json
+money-*.csv
