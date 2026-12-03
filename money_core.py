@@ -13,13 +13,13 @@ ONCE, FLEX = "One time (no EMI)", "No EMI, no fixed date"
 EVERY = {MONTHLY: 1, QUARTERLY: 3, HALF: 6, YEARLY: 12}
 DEBT_PLANS = [MONTHLY, QUARTERLY, HALF, YEARLY, ONCE, FLEX]
 REPEATS = [MONTHLY, QUARTERLY, HALF, YEARLY, ONCE]
-INCOME_TYPES = ["Salary", "Business", "Side work", "Rent received", "Farming", "Family support", "Other"]
+INCOME_TYPES = ["Husband salary", "Wife salary", "Additional income", "Business", "Side work", "Rent received", "Farming", "Family support", "Other"]
 EXPENSE_TYPES = ["Food", "Rent", "Bills", "Travel", "Health", "Education", "Insurance",
                  "Family", "Shopping", "Festival", "Tax", "Other"]
 
 
 def empty_data() -> dict:
-    return {"debts": [], "incomes": [], "expenses": [], "spends": [], "savings": 0.0, "extra": 0.0}
+    return {"debts": [], "incomes": [], "expenses": [], "spends": [], "savings": 0.0, "extra": 0.0, "monthly_misc": 0.0, "monthly_buffer": 0.0, "goals": []}
 
 
 def month_offset(start: date, day: str) -> int:
@@ -107,6 +107,96 @@ def yearly_plan(data: dict, start: date, months: int = 12) -> dict:
     }
 
 
+
+def monthly_equivalent(amount: float, repeat: str) -> float:
+    if repeat == MONTHLY: return amount
+    if repeat == QUARTERLY: return amount / 3
+    if repeat == HALF: return amount / 6
+    if repeat == YEARLY: return amount / 12
+    return 0.0
+
+
+def recovery_forecast(data: dict, include_additional: bool = True, max_months: int = 600) -> dict:
+    """Debt payoff estimate using scheduled minimums and monthly surplus; no fees/penalties."""
+    incomes = [i for i in data["incomes"] if include_additional or i.get("category") != "Additional income"]
+    monthly_income = sum(monthly_equivalent(float(i["amount"]), i["repeat"]) for i in incomes)
+    monthly_expenses = sum(monthly_equivalent(float(e["amount"]), e["repeat"]) for e in data["expenses"])
+    monthly_expenses += float(data.get("monthly_misc", 0))
+    buffer = float(data.get("monthly_buffer", 0))
+    debts = [dict(d, bal=float(d["balance"])) for d in data["debts"]]
+    original = sum(d["bal"] for d in debts)
+    if not debts:
+        return {"monthly_income": monthly_income, "monthly_expenses": monthly_expenses,
+                "monthly_surplus_before_debt": monthly_income - monthly_expenses - buffer,
+                "original_debt": 0.0, "remaining": 0.0, "months": 0, "paid_off": True,
+                "interest": 0.0, "rows": [], "priority": [], "snowball_priority": [],
+                "additional_income_included": include_additional}
+    # Scheduled repayments are obligations. Only the genuine surplus is directed as an extra payment.
+    rows, total_interest = [], 0.0
+    cash = float(data.get("savings", 0))
+    for month in range(max_months):
+        scheduled = 0.0
+        interest_this_month = 0.0
+        for d in debts:
+            if d["bal"] <= .005: continue
+            interest = d["bal"] * float(d["rate"]) / 1200
+            d["bal"] += interest
+            interest_this_month += interest
+            due = d["plan"] == FLEX or d["plan"] == ONCE or (d["plan"] == MONTHLY)
+            if d["plan"] in (QUARTERLY, HALF, YEARLY):
+                due = (month % EVERY[d["plan"]] == 0)
+            if due and d["plan"] != FLEX:
+                payment = d["bal"] if d["plan"] == ONCE else min(float(d["payment"]), d["bal"])
+                d["bal"] -= payment
+                scheduled += payment
+        total_interest += interest_this_month
+        surplus = max(0.0, monthly_income - monthly_expenses - scheduled - buffer)
+        # Avalanche: highest interest first, then smallest balance as a tie-breaker.
+        for d in sorted(debts, key=lambda x: (-float(x["rate"]), x["bal"])):
+            if surplus <= .005: break
+            payment = min(surplus, max(d["bal"], 0))
+            d["bal"] -= payment
+            surplus -= payment
+        total_paid = scheduled + max(0.0, monthly_income - monthly_expenses - scheduled - buffer - surplus)
+        cash += monthly_income - monthly_expenses - scheduled - max(0.0, monthly_income - monthly_expenses - scheduled - buffer - surplus)
+        remaining = sum(max(d["bal"], 0) for d in debts)
+        rows.append({"Month": month + 1, "Income": monthly_income, "Living expenses": monthly_expenses,
+                     "Scheduled debt payments": scheduled, "Extra debt payment": max(0.0, monthly_income - monthly_expenses - scheduled - buffer - surplus),
+                     "Interest": interest_this_month, "Debt remaining": remaining, "Cash reserve": cash})
+        if remaining <= .01: break
+        if monthly_income <= 0 or (monthly_income - monthly_expenses - scheduled - buffer) <= .005:
+            # Still show the trend; stop if debt cannot reduce after this month's scheduled payments.
+            if all(d["bal"] >= original - .005 for d in debts) and month >= 11: break
+    paid_off = bool(debts) and sum(max(d["bal"], 0) for d in debts) <= .01
+    # Avoid presenting a false payoff date when minimums do not cover interest.
+    return {"monthly_income": monthly_income, "monthly_expenses": monthly_expenses,
+            "monthly_surplus_before_debt": monthly_income - monthly_expenses - buffer,
+            "original_debt": original, "remaining": sum(max(d["bal"], 0) for d in debts),
+            "months": rows[-1]["Month"] if rows else 0, "paid_off": paid_off,
+            "interest": total_interest, "rows": rows,
+            "priority": [d["name"] for d in sorted(data["debts"], key=lambda x: (-float(x["rate"]), float(x["balance"])))],
+            "snowball_priority": [d["name"] for d in sorted(data["debts"], key=lambda x: (float(x["balance"]), -float(x["rate"])))],
+            "additional_income_included": include_additional}
+
+
+def recovery_advice(data: dict, base: dict, with_extra: dict) -> list[str]:
+    tips = []
+    if base["monthly_income"] <= 0:
+        tips.append("Enter the household's regular income before relying on a payoff date. Protect essential living costs first.")
+    if base["monthly_surplus_before_debt"] <= 0:
+        tips.append("The current budget has no safe extra repayment capacity. Review optional costs, due dates and income before promising extra payments.")
+    if base["paid_off"]:
+        tips.append(f"At the current assumptions, the household could clear listed debts in about {base['months']} months without additional income.")
+    else:
+        tips.append("The current assumptions do not produce a reliable debt-free date. Check whether minimum payments cover monthly interest and adjust the budget or repayment terms.")
+    if with_extra["paid_off"] and with_extra["months"] < base["months"]:
+        tips.append(f"Including the entered additional income may reduce the estimated payoff time to {with_extra['months']} months. Treat side income as optional, not guaranteed.")
+    if base["priority"]:
+        tips.append("Avalanche order: pay every required minimum, then direct extra repayment to the highest-interest debt first. If rates match, clear the smaller balance first.")
+    tips.append("Keep a starter emergency reserve and set aside money monthly for annual/irregular bills; do not use all cash to repay debt.")
+    tips.append("Delay discretionary bike/car purchases until high-interest debt is cleared, essential payments are current, and an emergency reserve is in place.")
+    return tips
+
 def advice(data: dict, plan: dict) -> list[str]:
     rows, tips = plan["rows"], []
     income = sum(r["Income"] for r in rows)
@@ -188,7 +278,9 @@ def load_backup(text: str) -> dict | None:
     try:
         raw = json.loads(text)
         out = empty_data()
-        for key in ("savings", "extra"):
+        for key in ("savings", "extra", "monthly_misc", "monthly_buffer"):
+            if key not in raw and key in ("monthly_misc", "monthly_buffer"):
+                raw[key] = 0.0
             if not _number(raw[key]):
                 return None
             out[key] = float(raw[key])
@@ -206,6 +298,7 @@ def load_backup(text: str) -> dict | None:
                     return None
                 date.fromisoformat(item["date"])
                 out[key].append({f: item[f] for f in texts + numbers})
+        out["goals"] = raw.get("goals", []) if isinstance(raw.get("goals", []), list) else []
         return out
     except (ValueError, KeyError, TypeError):
         return None

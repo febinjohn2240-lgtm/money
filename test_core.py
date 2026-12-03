@@ -50,6 +50,27 @@ class PlanTests(unittest.TestCase):
         self.assertFalse(core.is_due(core.YEARLY, "2027-12-01", START, 0))
 
 
+class RecoveryTests(unittest.TestCase):
+    def test_recovery_forecast_uses_household_income_and_surplus(self):
+        d = data(incomes=[{"name":"Husband", "category":"Husband salary", "amount":30000.0, "repeat":core.MONTHLY, "date":"2026-12-01"}],
+                 expenses=[{"name":"Household", "category":"Family", "amount":10000.0, "repeat":core.MONTHLY, "date":"2026-12-01"}],
+                 debts=[debt(balance=10000.0, plan=core.FLEX, payment=0.0)])
+        result = core.recovery_forecast(d, include_additional=False)
+        self.assertTrue(result["paid_off"])
+        self.assertEqual(result["months"], 1)
+
+    def test_additional_income_is_optional(self):
+        d = data(incomes=[{"name":"Salary", "category":"Husband salary", "amount":10000.0, "repeat":core.MONTHLY, "date":"2026-12-01"},
+                          {"name":"Extra", "category":"Additional income", "amount":5000.0, "repeat":core.MONTHLY, "date":"2026-12-01"}])
+        self.assertEqual(core.recovery_forecast(d, False)["monthly_income"], 10000.0)
+        self.assertEqual(core.recovery_forecast(d, True)["monthly_income"], 15000.0)
+
+    def test_no_debts_is_already_debt_free(self):
+        result = core.recovery_forecast(data())
+        self.assertTrue(result["paid_off"])
+        self.assertEqual(result["months"], 0)
+
+
 class OtherTests(unittest.TestCase):
     def test_backup_round_trip_and_rejects_bad(self):
         good = data(debts=[debt()])

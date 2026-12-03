@@ -9,8 +9,9 @@ Python (Streamlit) app with Google Gemini help.
 | Expenses | Regular and planned costs |
 | Daily | Daily spending with diagrams |
 | Yearly plan | 12-month table, charts, monthly set-aside, shortfall warnings, advice |
+| Debt recovery | Household income scenarios, monthly budget, miscellaneous allowance, safety buffer, avalanche payoff order, payoff estimate and family goals |
 | AI help | Gemini money coach (lender names are not sent) |
-| Backup | Download/restore your data; export the plan as CSV |
+| Backup | Download/restore your data; export CSV and a detailed debt-recovery PDF |
 
 ## Run on a computer
 
@@ -34,4 +35,5 @@ Get a key at https://aistudio.google.com
 - Data lasts only for the browser session. **Download a backup after changes.**
 - Data is processed on the server running the app while you use it.
 - Never upload your key, `secrets.toml` or backup files to GitHub.
+- Debt payoff estimates assume monthly interest and exclude lender fees, penalties and changing rates. Verify figures with lenders.
 - Estimates and AI answers are not professional financial advice.
